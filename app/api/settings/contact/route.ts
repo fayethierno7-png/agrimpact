@@ -167,6 +167,12 @@ export async function PUT(req: NextRequest) {
 
     const authHeader = req.headers.get('authorization');
     const supabase = getAdminClient(authHeader);
+    if (!supabase) {
+      return NextResponse.json(
+        { success: false, error: 'Base de données non configurée : les coordonnées ne peuvent pas être enregistrées.' },
+        { status: 500 }
+      );
+    }
 
     const { data, error: upsertError } = await supabase
       .from('app_settings')

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getAuthenticatedUser } from '../../../../lib/auth/serverAuth';
 import { isSuperadminEmail } from '../../../../lib/auth/superadmins';
 
 export const dynamic = 'force-dynamic';
 
-function getAdminClient(authHeader?: string | null): { client: ReturnType<typeof createClient> | null; usingServiceRole: boolean } {
+function getAdminClient(authHeader?: string | null): { client: SupabaseClient | null; usingServiceRole: boolean } {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
