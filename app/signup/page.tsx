@@ -148,6 +148,13 @@ function SignupContent() {
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           code: otpCode.trim(),
+          type: 'signup',
+          password,
+          nom: nom.trim() || email.split('@')[0] || 'Producteur',
+          telephone: telephone.trim() ? `+221 ${telephone.trim()}` : '',
+          region,
+          culture,
+          surfaceHa: parseFloat(surfaceHa.replace(',', '.')) || 1.0,
         }),
       });
       const verifyData = await verifyRes.json();
@@ -157,7 +164,7 @@ function SignupContent() {
         return;
       }
 
-      // Code valide -> Création du compte, accès immédiat (pas d'approbation admin requise)
+      // Code valide -> le serveur a créé le compte confirmé ; on ouvre la session et on crée l'exploitation
       const surfaceNum = parseFloat(surfaceHa.replace(',', '.')) || 1.0;
       const finalNom = nom.trim() || email.split('@')[0] || 'Producteur';
 
