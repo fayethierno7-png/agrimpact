@@ -194,8 +194,7 @@ function LoginContent() {
                   Mot de passe
                 </label>
                 <Link
-                  href="/login"
-                  onClick={() => alert("Pour réinitialiser votre mot de passe, contactez l'assistance WhatsApp au 33 800 12 12.")}
+                  href="/mot-de-passe-oublie"
                   className="text-[11px] text-emerald-800 dark:text-emerald-400 font-medium hover:underline"
                 >
                   Mot de passe oublié ?
