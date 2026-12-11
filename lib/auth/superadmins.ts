@@ -5,7 +5,6 @@
  */
 export const SUPERADMIN_EMAILS = [
   'fayethierno7@gmail.com',
-  'drixnocap@gmail.com',
 ] as const;
 
 const SUPERADMIN_EMAIL_LOCAL_PARTS = SUPERADMIN_EMAILS.map((e) => e.split('@')[0].toLowerCase());
