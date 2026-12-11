@@ -533,18 +533,12 @@ export const AgriProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       if (isSupabaseConfigured && supabase) {
-        const { data: authData, error: authError } = await supabase.auth.signUp({
+        // Le compte a déjà été créé et confirmé côté serveur par /api/auth/verify-code
+        // (après validation du code reçu par email). Ici on ouvre simplement la session.
+        // Avant : supabase.auth.signUp() laissait le compte "non confirmé", sans session.
+        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
           email: data.email,
           password: data.password,
-          options: {
-            data: {
-              nom: newProfile.nom,
-              telephone: data.telephone || '',
-              region: selectedRegion,
-              culture: selectedCulture,
-              surfaceHa: selectedSurface,
-            },
-          },
         });
         if (authError) throw authError;
 

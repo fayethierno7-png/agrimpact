@@ -1,9 +1,26 @@
 import nodemailer from 'nodemailer';
-import { supabase, isSupabaseConfigured } from '../supabase/client';
+import { createHash } from 'crypto';
+import { getSupabaseAdmin } from '../supabase/admin';
 
-// Store OTP en mémoire (clé: email/téléphone normalisé, valeur: { code, expiresAt, attempts })
+/**
+ * Stockage des codes de confirmation.
+ *
+ * Avant : le code était gardé dans la mémoire du serveur (Map). Sur un hébergeur
+ * comme Vercel, l'envoi du code et sa vérification tombent souvent sur deux
+ * serveurs différents, donc le code "n'existait plus" au moment de le vérifier.
+ * La copie de secours en base ne marchait pas non plus (table absente, et la clé
+ * publique n'a pas le droit d'y écrire).
+ *
+ * Maintenant : le code est enregistré (haché) dans la table auth_otp_codes,
+ * via le client service role, et on attend vraiment la fin de l'écriture.
+ * La mémoire ne sert plus que de secours en développement local sans clé.
+ */
+
+const MAX_ATTEMPTS = 5;
+const OTP_VALIDITY_MS = 10 * 60 * 1000;
+
 interface OtpEntry {
-  code: string;
+  codeHash: string;
   expiresAt: number;
   attempts: number;
   type: 'signup' | 'login';
@@ -11,96 +28,108 @@ interface OtpEntry {
 
 const otpMemoryStore = new Map<string, OtpEntry>();
 
+function normalize(identifier: string): string {
+  return identifier.trim().toLowerCase();
+}
+
+function hashCode(identifier: string, code: string): string {
+  const pepper = process.env.SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || 'agrimpact-otp';
+  return createHash('sha256').update(`${normalize(identifier)}:${code.trim()}:${pepper}`).digest('hex');
+}
+
 export function generateOtpCode(): string {
   // Code numérique à 6 chiffres
   return Math.floor(100000 + Math.random() * 900000).toString();
 }
 
 export async function saveOtp(identifier: string, code: string, type: 'signup' | 'login' = 'login'): Promise<void> {
-  const key = identifier.trim().toLowerCase();
-  const expiresAt = Date.now() + 10 * 60 * 1000; // Valide 10 minutes
+  const key = normalize(identifier);
+  const expiresAt = Date.now() + OTP_VALIDITY_MS;
+  const codeHash = hashCode(key, code);
 
-  // Toujours enregistrer dans le cache rapide
-  otpMemoryStore.set(key, {
-    code,
-    expiresAt,
-    attempts: 0,
-    type,
-  });
-
-  // Sauvegarde miroir en base de données Supabase (si table disponible)
-  if (isSupabaseConfigured && supabase) {
-    supabase
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    const { error } = await admin
       .from('auth_otp_codes')
-      .upsert({
-        identifier: key,
-        code,
-        type,
-        expires_at: new Date(expiresAt).toISOString(),
-        used: false,
-        created_at: new Date().toISOString(),
-      }, { onConflict: 'identifier' })
-      .then(() => {}, () => {});
+      .upsert(
+        {
+          identifier: key,
+          code_hash: codeHash,
+          type,
+          attempts: 0,
+          used: false,
+          expires_at: new Date(expiresAt).toISOString(),
+          created_at: new Date().toISOString(),
+        },
+        { onConflict: 'identifier' }
+      );
+    if (error) {
+      throw new Error(`Impossible d'enregistrer le code de confirmation (${error.message}).`);
+    }
+    return;
   }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Configuration serveur incomplète : SUPABASE_SERVICE_ROLE_KEY doit être définie.');
+  }
+  otpMemoryStore.set(key, { codeHash, expiresAt, attempts: 0, type });
 }
 
 export async function verifyOtp(identifier: string, inputCode: string): Promise<{ valid: boolean; error?: string }> {
-  const key = identifier.trim().toLowerCase();
-  const entry = otpMemoryStore.get(key);
+  const key = normalize(identifier);
+  const inputHash = hashCode(key, inputCode);
+  const expiredMsg = 'Le code de confirmation a expiré (durée de validité 10 minutes). Veuillez en demander un nouveau.';
+  const tooManyMsg = 'Trop de tentatives erronées. Veuillez redemander un nouveau code.';
 
-  // Vérification primaire mémoire
-  if (entry) {
-    if (Date.now() > entry.expiresAt) {
-      otpMemoryStore.delete(key);
-      return { valid: false, error: 'Le code de confirmation a expiré (durée de validité 10 minutes). Veuillez en demander un nouveau.' };
+  const admin = getSupabaseAdmin();
+  if (admin) {
+    const { data, error } = await admin
+      .from('auth_otp_codes')
+      .select('id, code_hash, attempts, used, expires_at')
+      .eq('identifier', key)
+      .maybeSingle();
+
+    if (error) {
+      return { valid: false, error: `Vérification impossible pour le moment (${error.message}).` };
+    }
+    if (!data || data.used) {
+      return { valid: false, error: 'Aucun code de confirmation en attente. Veuillez en demander un nouveau.' };
+    }
+    if (new Date(data.expires_at).getTime() < Date.now()) {
+      return { valid: false, error: expiredMsg };
+    }
+    if (data.attempts >= MAX_ATTEMPTS) {
+      return { valid: false, error: tooManyMsg };
+    }
+    if (data.code_hash !== inputHash) {
+      const attempts = data.attempts + 1;
+      await admin.from('auth_otp_codes').update({ attempts }).eq('id', data.id);
+      return { valid: false, error: `Code incorrect (${Math.max(0, MAX_ATTEMPTS - attempts)} tentative(s) restante(s)).` };
     }
 
-    if (entry.attempts >= 5) {
-      otpMemoryStore.delete(key);
-      return { valid: false, error: 'Trop de tentatives erronées. Veuillez redemander un nouveau code.' };
-    }
-
-    entry.attempts += 1;
-
-    if (entry.code !== inputCode.trim()) {
-      return { valid: false, error: `Code incorrect (${5 - entry.attempts} tentative(s) restante(s)).` };
-    }
-
-    // Code valide : consommé à usage unique
-    otpMemoryStore.delete(key);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from('auth_otp_codes').update({ used: true }).eq('identifier', key).then(() => {}, () => {});
-    }
+    await admin.from('auth_otp_codes').update({ used: true }).eq('id', data.id);
     return { valid: true };
   }
 
-  // Vérification de secours Supabase
-  if (isSupabaseConfigured && supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('auth_otp_codes')
-        .select('*')
-        .eq('identifier', key)
-        .eq('used', false)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!error && data) {
-        if (new Date(data.expires_at).getTime() < Date.now()) {
-          return { valid: false, error: 'Le code de confirmation a expiré (durée de validité 10 minutes). Veuillez en demander un nouveau.' };
-        }
-        if (data.code === inputCode.trim()) {
-          await supabase.from('auth_otp_codes').update({ used: true }).eq('id', data.id);
-          return { valid: true };
-        } else {
-          return { valid: false, error: 'Code de confirmation incorrect.' };
-        }
-      }
-    } catch {}
+  // Secours développement local (sans clé service role)
+  const entry = otpMemoryStore.get(key);
+  if (!entry) {
+    return { valid: false, error: 'Aucun code de confirmation en attente. Veuillez en demander un nouveau.' };
   }
-
-  return { valid: false, error: 'Aucun code de confirmation en attente ou le code a expiré.' };
+  if (Date.now() > entry.expiresAt) {
+    otpMemoryStore.delete(key);
+    return { valid: false, error: expiredMsg };
+  }
+  if (entry.attempts >= MAX_ATTEMPTS) {
+    otpMemoryStore.delete(key);
+    return { valid: false, error: tooManyMsg };
+  }
+  entry.attempts += 1;
+  if (entry.codeHash !== inputHash) {
+    return { valid: false, error: `Code incorrect (${MAX_ATTEMPTS - entry.attempts} tentative(s) restante(s)).` };
+  }
+  otpMemoryStore.delete(key);
+  return { valid: true };
 }
 
 /**

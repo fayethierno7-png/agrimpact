@@ -100,6 +100,10 @@ export async function POST(req: NextRequest) {
     // Mise à jour de la base de données PostgreSQL / Supabase
     if (isSupabaseConfigured) {
       const supabase = getServiceClient();
+      if (!supabase) {
+        console.error('Webhook: client Supabase indisponible, paiement non enregistré.');
+        return NextResponse.json({ error: 'Base de données indisponible' }, { status: 500 });
+      }
       // 0. Protection Idempotence & Race Conditions : vérifier si la transaction a déjà été traitée
       const { data: existingSub } = await supabase
         .from('subscriptions')
