@@ -33,7 +33,7 @@ export const FROM_EMAIL = getFromEmail();
 export interface SendOtpEmailParams {
   to: string;
   code: string;
-  type: 'signup' | 'login';
+  type: 'signup' | 'login' | 'reset';
   nom?: string;
 }
 
@@ -58,7 +58,12 @@ export async function sendOtpViaResend(params: SendOtpEmailParams): Promise<Rese
     };
   }
 
-  const actionText = type === 'signup' ? 'création de votre exploitation' : 'connexion à votre compte';
+  const actionText =
+    type === 'signup'
+      ? 'création de votre exploitation'
+      : type === 'reset'
+        ? 'réinitialisation de votre mot de passe'
+        : 'connexion à votre compte';
   const subject = `🌱 Votre code de confirmation AGRIMPACT : ${code}`;
 
   const htmlContent = `

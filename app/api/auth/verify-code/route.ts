@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyOtp } from '../../../../lib/auth/otpStore';
-import { getSupabaseAdmin } from '../../../../lib/supabase/admin';
+import { getSupabaseAdmin, findUserByEmail } from '../../../../lib/supabase/admin';
 import { rateLimit, getClientIdentifier } from '../../../../lib/security/rateLimiter';
 
 export const dynamic = 'force-dynamic';
@@ -133,15 +133,4 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
-}
-
-async function findUserByEmail(admin: NonNullable<ReturnType<typeof getSupabaseAdmin>>, email: string) {
-  for (let page = 1; page <= 20; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
-    if (error || !data?.users?.length) return null;
-    const found = data.users.find((u) => (u.email || '').toLowerCase() === email);
-    if (found) return found;
-    if (data.users.length < 200) return null;
-  }
-  return null;
 }
